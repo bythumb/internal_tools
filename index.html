@@ -1,571 +1,575 @@
-import React, { useState } from 'react';
-import { Upload, Download, FileText, AlertCircle, CheckCircle } from 'lucide-react';
-
-const CSVCleanerApp = () => {
-  const [selectedType, setSelectedType] = useState('longdom');
-  const [selectedState, setSelectedState] = useState('california');
-  const [file, setFile] = useState(null);
-  const [processing, setProcessing] = useState(false);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
-  const [showDateInput, setShowDateInput] = useState(false);
-  const [dateRange, setDateRange] = useState('');
-  const [processedData, setProcessedData] = useState(null);
-
-  // Generate Saturday-Friday week ranges for the past 12 weeks and next 4 weeks
-  const generateWeekRanges = () => {
-    const ranges = [];
-    const today = new Date();
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MLS Data Cleaner</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+    <div id="root"></div>
     
-    // Find the most recent Saturday
-    const currentDay = today.getDay();
-    const daysToLastSaturday = (currentDay + 1) % 7;
-    const lastSaturday = new Date(today);
-    lastSaturday.setDate(today.getDate() - daysToLastSaturday);
-    
-    // Generate 12 weeks back and 4 weeks forward
-    for (let i = -12; i <= 4; i++) {
-      const weekStart = new Date(lastSaturday);
-      weekStart.setDate(lastSaturday.getDate() + (i * 7));
-      
-      const weekEnd = new Date(weekStart);
-      weekEnd.setDate(weekStart.getDate() + 6);
-      
-      const formatDate = (d) => {
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${month}${day}`;
-      };
-      
-      const formatDisplay = (d) => {
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        return `${months[d.getMonth()]} ${d.getDate()}`;
-      };
-      
-      ranges.push({
-        value: `${formatDate(weekStart)}-${formatDate(weekEnd)}`,
-        label: `${formatDisplay(weekStart)} - ${formatDisplay(weekEnd)}, ${weekEnd.getFullYear()}`
-      });
-    }
-    
-    return ranges.reverse(); // Most recent first
-  };
-
-  const weekRanges = generateWeekRanges();
-
-  const configs = {
-    longdom: {
-      name: 'Long DOM',
-      reason: 'Long DOM',
-      tags: 'Cash Outreach',
-      contactType: 'Cold Outreach - Agent',
-      contactSource: 'MLS',
-      requiredColumns: ["Seller's Agent 1 Name", "Seller's Agent 1 Cell", "Seller's Agent 1 Phone"],
-      renameMap: {
-        "Seller's Agent 1 Name": "Full Name",
-        "Seller's Agent 1 Cell": "Phone_Cell",
-        "Seller's Agent 1 Phone": "Phone_Alt",
-        "Seller's Agent 1 Email": "Email",
-        "List Price": "Estimated Value",
-        "LP": "Estimated Value",
-        "ZIP": "Zip",
-        "Zip": "Zip"
-      },
-      phoneColumns: ["Phone_Cell", "Phone_Alt"]
-    },
-    expired: {
-      name: 'Expired Listings',
-      reason: 'Expired',
-      tags: 'Cash Outreach',
-      contactType: 'Cold Outreach - Client',
-      contactSource: 'Property Radar',
-      requiredColumns: ["Primary First", "Primary Last", "Primary Mobile Phone1"],
-      renameMap: {
-        "Primary First": "First Name",
-        "Primary Last": "Last Name",
-        "Primary Mobile Phone1": "Phone",
-        "Primary Email1": "Email",
-        "ZIP": "Zip",
-        "Est Value": "Estimated Value",
-        "Est Equity $": "Estimated Equity"
-      },
-      phoneColumns: ["Phone"]
-    },
-    foreclosure: {
-      name: 'Foreclosure',
-      reason: 'Foreclosure',
-      tags: 'Cash Outreach',
-      contactType: 'Cold Outreach - Client',
-      contactSource: 'Property Radar',
-      requiredColumns: ["Primary First", "Primary Last", "Primary Mobile Phone1"],
-      renameMap: {
-        "Primary First": "First Name",
-        "Primary Last": "Last Name",
-        "Primary Mobile Phone1": "Phone",
-        "Primary Email1": "Email",
-        "ZIP": "Zip",
-        "Est Value": "Estimated Value",
-        "Est Equity $": "Estimated Equity"
-      },
-      phoneColumns: ["Phone"]
-    }
-  };
-
-  const stateMap = {
-    'CA': 'California',
-    'AZ': 'Arizona',
-    'CO': 'Colorado',
-    'GA': 'Georgia',
-    'NC': 'North Carolina',
-    'SC': 'South Carolina'
-  };
-
-  const parseCSV = (text) => {
-    const lines = text.split('\n').filter(line => line.trim());
-    if (lines.length === 0) return { headers: [], rows: [] };
-    
-    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
-    const rows = lines.slice(1).map(line => {
-      const values = [];
-      let current = '';
-      let inQuotes = false;
-      
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (char === '"') {
-          inQuotes = !inQuotes;
-        } else if (char === ',' && !inQuotes) {
-          values.push(current.trim());
-          current = '';
-        } else {
-          current += char;
-        }
-      }
-      values.push(current.trim());
-      return values;
-    });
-    
-    return { headers, rows };
-  };
-
-  const toCSV = (headers, rows) => {
-    const escape = (val) => {
-      if (val === null || val === undefined || val === '') return '';
-      const str = String(val);
-      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
-    };
-    
-    const headerLine = headers.map(escape).join(',');
-    const dataLines = rows.map(row => row.map(escape).join(',')).join('\n');
-    return `${headerLine}\n${dataLines}`;
-  };
-
-  const cleanPhone = (phone) => {
-    if (!phone || phone === '') return null;
-    const cleaned = String(phone).trim().replace(/\s+/g, '');
-    const invalid = ['nan', 'none', 'null', 'na', 'n/a', '<na>', ''];
-    if (invalid.includes(cleaned.toLowerCase())) return null;
-    return cleaned;
-  };
-
-  const titleCase = (str) => {
-    if (!str || str === '' || str === 'nan' || str === 'NaN') return null;
-    return String(str).split(' ').map(word => 
-      word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
-    ).join(' ');
-  };
-
-  const processCSV = () => {
-    if (!file) return;
-    
-    setProcessing(true);
-    setError(null);
-    setResult(null);
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const text = e.target.result;
-        const { headers, rows } = parseCSV(text);
+    <script type="text/babel">
+        const { useState } = React;
         
-        const config = configs[selectedType];
-        
-        // Validate required columns
-        const missingColumns = config.requiredColumns.filter(
-          reqCol => !headers.some(h => h === reqCol)
+        // Lucide React icons (inline SVG)
+        const Upload = ({ className }) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
         );
         
-        if (missingColumns.length > 0) {
-          setError(
-            `Wrong file type! This ${config.name} file is missing required columns: ${missingColumns.join(', ')}. Please upload the correct CSV file for ${config.name}.`
-          );
-          setProcessing(false);
-          return;
-        }
+        const Download = ({ className }) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+        );
         
-        // Rename columns
-        const newHeaders = headers.map(h => config.renameMap[h] || h);
+        const FileText = ({ className }) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+        );
         
-        // Check if this is a foreclosure file with FCL Rec Date
-        let autoDateRange = null;
-        if (selectedType === 'foreclosure' && headers.includes('FCL Rec Date')) {
-          const fclDateIndex = headers.indexOf('FCL Rec Date');
-          const dates = rows
-            .map(row => row[fclDateIndex])
-            .filter(d => d && d.trim() && d !== 'nan')
-            .map(d => new Date(d))
-            .filter(d => !isNaN(d));
-          
-          if (dates.length > 0) {
-            const minDate = new Date(Math.min(...dates));
-            const maxDate = new Date(Math.max(...dates));
-            
-            const formatDate = (d) => {
-              const month = String(d.getMonth() + 1).padStart(2, '0');
-              const day = String(d.getDate()).padStart(2, '0');
-              return `${month}${day}`;
+        const AlertCircle = ({ className }) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+        );
+        
+        const CheckCircle = ({ className }) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+        );
+        
+        const XCircle = ({ className }) => (
+            <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+        );
+
+        // MLS CSV Cleaner Component
+        const CSVCleanerApp = () => {
+            const [selectedType, setSelectedType] = useState('longdom');
+            const [selectedState, setSelectedState] = useState('california');
+            const [file, setFile] = useState(null);
+            const [processing, setProcessing] = useState(false);
+            const [result, setResult] = useState(null);
+            const [error, setError] = useState(null);
+            const [showDateInput, setShowDateInput] = useState(false);
+            const [dateRange, setDateRange] = useState('');
+            const [processedData, setProcessedData] = useState(null);
+
+            const generateWeekRanges = () => {
+                const ranges = [];
+                const today = new Date();
+                const currentDay = today.getDay();
+                const daysToLastSaturday = (currentDay + 1) % 7;
+                const lastSaturday = new Date(today);
+                lastSaturday.setDate(today.getDate() - daysToLastSaturday);
+                
+                for (let i = -12; i <= 4; i++) {
+                    const weekStart = new Date(lastSaturday);
+                    weekStart.setDate(lastSaturday.getDate() + (i * 7));
+                    const weekEnd = new Date(weekStart);
+                    weekEnd.setDate(weekStart.getDate() + 6);
+                    
+                    const formatDate = (d) => {
+                        const month = String(d.getMonth() + 1).padStart(2, '0');
+                        const day = String(d.getDate()).padStart(2, '0');
+                        return `${month}${day}`;
+                    };
+                    
+                    const formatDisplay = (d) => {
+                        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                        return `${months[d.getMonth()]} ${d.getDate()}`;
+                    };
+                    
+                    ranges.push({
+                        value: `${formatDate(weekStart)}-${formatDate(weekEnd)}`,
+                        label: `${formatDisplay(weekStart)} - ${formatDisplay(weekEnd)}, ${weekEnd.getFullYear()}`
+                    });
+                }
+                return ranges.reverse();
             };
-            
-            autoDateRange = `${formatDate(minDate)}-${formatDate(maxDate)}`;
-          }
-        }
-        
-        // Process rows
-        const processedRows = rows.map(row => {
-          const obj = {};
-          headers.forEach((header, i) => {
-            const newHeader = config.renameMap[header] || header;
-            obj[newHeader] = row[i] || null;
-          });
-          return obj;
-        }).filter(obj => {
-          // Handle Long DOM name splitting (Last, First format)
-          if (selectedType === 'longdom' && obj['Full Name'] && !obj['First Name']) {
-            const fullName = String(obj['Full Name']).trim();
-            
-            if (fullName.includes(',')) {
-              const parts = fullName.split(',').map(p => p.trim());
-              obj['Last Name'] = parts[0] || null;
-              obj['First Name'] = parts[1] || null;
-            } else {
-              const parts = fullName.split(/\s+/);
-              obj['First Name'] = parts[0] || null;
-              obj['Last Name'] = parts.slice(1).join(' ') || null;
-            }
-            delete obj['Full Name'];
-          }
 
-          // Handle phone columns based on list type
-          if (selectedType === 'longdom') {
-            const phoneCell = cleanPhone(obj['Phone_Cell']);
-            const phoneAlt = cleanPhone(obj['Phone_Alt']);
-            obj['Phone'] = phoneCell || phoneAlt;
-            delete obj['Phone_Cell'];
-            delete obj['Phone_Alt'];
-          } else {
-            obj['Phone'] = cleanPhone(obj['Phone']);
-          }
+            const weekRanges = generateWeekRanges();
 
-          // Filter out rows with no phone or no first name
-          if (!obj['Phone'] || !obj['First Name']) return false;
+            const configs = {
+                longdom: {
+                    name: 'Long DOM',
+                    reason: 'Long DOM',
+                    tags: 'Cash Outreach',
+                    contactType: 'Cold Outreach - Agent',
+                    contactSource: 'MLS',
+                    requiredColumns: ["Seller's Agent 1 Name", "Seller's Agent 1 Cell", "Seller's Agent 1 Phone"],
+                    renameMap: {
+                        "Seller's Agent 1 Name": "Full Name",
+                        "Seller's Agent 1 Cell": "Phone_Cell",
+                        "Seller's Agent 1 Phone": "Phone_Alt",
+                        "Seller's Agent 1 Email": "Email",
+                        "List Price": "Estimated Value",
+                        "LP": "Estimated Value",
+                        "ZIP": "Zip",
+                        "Zip": "Zip"
+                    }
+                },
+                expired: {
+                    name: 'Expired Listings',
+                    reason: 'Expired',
+                    tags: 'Cash Outreach',
+                    contactType: 'Cold Outreach - Client',
+                    contactSource: 'Property Radar',
+                    requiredColumns: ["Primary First", "Primary Last", "Primary Mobile Phone1"],
+                    renameMap: {
+                        "Primary First": "First Name",
+                        "Primary Last": "Last Name",
+                        "Primary Mobile Phone1": "Phone",
+                        "Primary Email1": "Email",
+                        "ZIP": "Zip",
+                        "Est Value": "Estimated Value",
+                        "Est Equity $": "Estimated Equity"
+                    }
+                },
+                foreclosure: {
+                    name: 'Foreclosure',
+                    reason: 'Foreclosure',
+                    tags: 'Cash Outreach',
+                    contactType: 'Cold Outreach - Client',
+                    contactSource: 'Property Radar',
+                    requiredColumns: ["Primary First", "Primary Last", "Primary Mobile Phone1"],
+                    renameMap: {
+                        "Primary First": "First Name",
+                        "Primary Last": "Last Name",
+                        "Primary Mobile Phone1": "Phone",
+                        "Primary Email1": "Email",
+                        "ZIP": "Zip",
+                        "Est Value": "Estimated Value",
+                        "Est Equity $": "Estimated Equity"
+                    }
+                }
+            };
 
-          // Title case text fields
-          ['First Name', 'Last Name', 'Address', 'City', 'County'].forEach(field => {
-            if (obj[field]) obj[field] = titleCase(obj[field]);
-          });
+            const stateMap = {
+                'CA': 'California',
+                'AZ': 'Arizona',
+                'CO': 'Colorado',
+                'GA': 'Georgia',
+                'NC': 'North Carolina',
+                'SC': 'South Carolina'
+            };
 
-          // Normalize state FIRST (if State column exists)
-          if (obj['State']) {
-            const state = String(obj['State']).toUpperCase();
-            obj['State'] = stateMap[state] || state;
-          } else {
-            // If no State column, assign based on selected state
-            obj['State'] = selectedState === 'california' ? 'California' : 'Arizona';
-          }
+            const parseCSV = (text) => {
+                const lines = text.split('\n').filter(line => line.trim());
+                if (lines.length === 0) return { headers: [], rows: [] };
+                
+                const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+                const rows = lines.slice(1).map(line => {
+                    const values = [];
+                    let current = '';
+                    let inQuotes = false;
+                    
+                    for (let i = 0; i < line.length; i++) {
+                        const char = line[i];
+                        if (char === '"') {
+                            inQuotes = !inQuotes;
+                        } else if (char === ',' && !inQuotes) {
+                            values.push(current.trim());
+                            current = '';
+                        } else {
+                            current += char;
+                        }
+                    }
+                    values.push(current.trim());
+                    return values;
+                });
+                
+                return { headers, rows };
+            };
 
-          // THEN filter by selected state
-          const targetState = selectedState === 'california' ? 'California' : 'Arizona';
-          if (obj['State'] !== targetState) return false;
+            const toCSV = (headers, rows) => {
+                const escape = (val) => {
+                    if (val === null || val === undefined || val === '') return '';
+                    const str = String(val);
+                    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+                        return `"${str.replace(/"/g, '""')}"`;
+                    }
+                    return str;
+                };
+                
+                const headerLine = headers.map(escape).join(',');
+                const dataLines = rows.map(row => row.map(escape).join(',')).join('\n');
+                return `${headerLine}\n${dataLines}`;
+            };
 
-          // Add default columns
-          obj['Reason for Outreach'] = config.reason;
-          obj['Tags'] = config.tags;
-          obj['Contact Source'] = config.contactSource;
-          obj['Contact Type'] = config.contactType;
+            const cleanPhone = (phone) => {
+                if (!phone || phone === '') return null;
+                const cleaned = String(phone).trim().replace(/\s+/g, '');
+                const invalid = ['nan', 'none', 'null', 'na', 'n/a', '<na>', ''];
+                if (invalid.includes(cleaned.toLowerCase())) return null;
+                return cleaned;
+            };
 
-          return true;
-        });
+            const titleCase = (str) => {
+                if (!str || str === '' || str === 'nan' || str === 'NaN') return null;
+                return String(str).split(' ').map(word => 
+                    word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+                ).join(' ');
+            };
 
-        // Create output headers based on list type
-        let outputHeaders;
-        if (selectedType === 'longdom') {
-          outputHeaders = [
-            'Address', 'City', 'County', 'Zip', 'State', 'Estimated Value', 'Email', 
-            'First Name', 'Last Name', 'Phone',
-            'Reason for Outreach', 'Tags', 'Contact Source', 'Contact Type'
-          ];
-        } else {
-          outputHeaders = [
-            'Address', 'City', 'County', 'Zip', 'State', 'Estimated Value', 'Estimated Equity', 'Email', 
-            'First Name', 'Last Name', 'Phone',
-            'Reason for Outreach', 'Tags', 'Contact Source', 'Contact Type'
-          ];
-        }
-        
-        outputHeaders = outputHeaders.filter(h => 
-          processedRows.length === 0 || processedRows[0].hasOwnProperty(h)
-        );
+            const processCSV = () => {
+                if (!file) return;
+                
+                setProcessing(true);
+                setError(null);
+                setResult(null);
 
-        // Create output rows
-        const outputRows = processedRows.map(obj => 
-          outputHeaders.map(h => obj[h] || '')
-        );
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const text = e.target.result;
+                        const { headers, rows } = parseCSV(text);
+                        const config = configs[selectedType];
+                        
+                        const missingColumns = config.requiredColumns.filter(
+                            reqCol => !headers.some(h => h === reqCol)
+                        );
+                        
+                        if (missingColumns.length > 0) {
+                            setError(`Wrong file type! Missing columns: ${missingColumns.join(', ')}`);
+                            setProcessing(false);
+                            return;
+                        }
+                        
+                        let autoDateRange = null;
+                        if (selectedType === 'foreclosure' && headers.includes('FCL Rec Date')) {
+                            const fclDateIndex = headers.indexOf('FCL Rec Date');
+                            const dates = rows
+                                .map(row => row[fclDateIndex])
+                                .filter(d => d && d.trim() && d !== 'nan')
+                                .map(d => new Date(d))
+                                .filter(d => !isNaN(d));
+                            
+                            if (dates.length > 0) {
+                                const minDate = new Date(Math.min(...dates));
+                                const maxDate = new Date(Math.max(...dates));
+                                const formatDate = (d) => {
+                                    const month = String(d.getMonth() + 1).padStart(2, '0');
+                                    const day = String(d.getDate()).padStart(2, '0');
+                                    return `${month}${day}`;
+                                };
+                                autoDateRange = `${formatDate(minDate)}-${formatDate(maxDate)}`;
+                            }
+                        }
+                        
+                        const processedRows = rows.map(row => {
+                            const obj = {};
+                            headers.forEach((header, i) => {
+                                const newHeader = config.renameMap[header] || header;
+                                obj[newHeader] = row[i] || null;
+                            });
+                            return obj;
+                        }).filter(obj => {
+                            if (selectedType === 'longdom' && obj['Full Name'] && !obj['First Name']) {
+                                const fullName = String(obj['Full Name']).trim();
+                                if (fullName.includes(',')) {
+                                    const parts = fullName.split(',').map(p => p.trim());
+                                    obj['Last Name'] = parts[0] || null;
+                                    obj['First Name'] = parts[1] || null;
+                                } else {
+                                    const parts = fullName.split(/\s+/);
+                                    obj['First Name'] = parts[0] || null;
+                                    obj['Last Name'] = parts.slice(1).join(' ') || null;
+                                }
+                                delete obj['Full Name'];
+                            }
 
-        // Store processed data
-        setProcessedData({
-          headers: outputHeaders,
-          rows: outputRows,
-          rowCount: outputRows.length,
-          originalCount: rows.length
-        });
+                            if (selectedType === 'longdom') {
+                                const phoneCell = cleanPhone(obj['Phone_Cell']);
+                                const phoneAlt = cleanPhone(obj['Phone_Alt']);
+                                obj['Phone'] = phoneCell || phoneAlt;
+                                delete obj['Phone_Cell'];
+                                delete obj['Phone_Alt'];
+                            } else {
+                                obj['Phone'] = cleanPhone(obj['Phone']);
+                            }
 
-        // If we auto-detected date range (foreclosure), use it directly
-        if (autoDateRange) {
-          finalizeExport(autoDateRange, outputHeaders, outputRows, rows.length);
-        } else {
-          // Show date input for expired and long DOM
-          setShowDateInput(true);
-          setProcessing(false);
-        }
+                            if (!obj['Phone'] || !obj['First Name']) return false;
 
-      } catch (err) {
-        setError(`Error processing file: ${err.message}`);
-        setProcessing(false);
-      }
-    };
-    
-    reader.onerror = () => {
-      setError('Error reading file');
-      setProcessing(false);
-    };
-    
-    reader.readAsText(file);
-  };
+                            ['First Name', 'Last Name', 'Address', 'City', 'County'].forEach(field => {
+                                if (obj[field]) obj[field] = titleCase(obj[field]);
+                            });
 
-  const finalizeExport = (dateRangeStr, headers, rows, originalCount) => {
-    const statePrefix = selectedState === 'california' ? 'ca' : 'az';
-    const outputName = dateRangeStr 
-      ? `${statePrefix}_${selectedType}_${dateRangeStr}_cleaned.csv`
-      : `${statePrefix}_${selectedType}_cleaned.csv`;
+                            if (obj['State']) {
+                                const state = String(obj['State']).toUpperCase();
+                                obj['State'] = stateMap[state] || state;
+                            }
 
-    setResult({
-      csv: toCSV(headers, rows),
-      filename: outputName,
-      rowCount: rows.length,
-      originalCount: originalCount
-    });
-    setShowDateInput(false);
-    setDateRange('');
-    setProcessing(false);
-  };
+                            if (obj['State']) {
+                                const targetState = selectedState === 'california' ? 'California' : 'Arizona';
+                                if (obj['State'] !== targetState) return false;
+                            } else {
+                                return false;
+                            }
 
-  const handleDateSubmit = () => {
-    if (!processedData) return;
-    
-    if (!dateRange) {
-      setError('Please select a date range');
-      return;
-    }
+                            obj['Reason for Outreach'] = config.reason;
+                            obj['Tags'] = config.tags;
+                            obj['Contact Source'] = config.contactSource;
+                            obj['Contact Type'] = config.contactType;
 
-    finalizeExport(dateRange, processedData.headers, processedData.rows, processedData.originalCount);
-  };
+                            return true;
+                        });
 
-  const handleFileChange = (e) => {
-    const selectedFile = e.target.files[0];
-    if (selectedFile && selectedFile.name.endsWith('.csv')) {
-      setFile(selectedFile);
-      setResult(null);
-      setError(null);
-    } else {
-      setError('Please select a valid CSV file');
-    }
-  };
+                        let outputHeaders;
+                        if (selectedType === 'longdom') {
+                            outputHeaders = [
+                                'Address', 'City', 'County', 'Zip', 'State', 'Estimated Value', 'Email', 
+                                'First Name', 'Last Name', 'Phone',
+                                'Reason for Outreach', 'Tags', 'Contact Source', 'Contact Type'
+                            ];
+                        } else {
+                            outputHeaders = [
+                                'Address', 'City', 'County', 'Zip', 'State', 'Estimated Value', 'Estimated Equity', 'Email', 
+                                'First Name', 'Last Name', 'Phone',
+                                'Reason for Outreach', 'Tags', 'Contact Source', 'Contact Type'
+                            ];
+                        }
+                        
+                        outputHeaders = outputHeaders.filter(h => 
+                            processedRows.length === 0 || processedRows[0].hasOwnProperty(h)
+                        );
 
-  const downloadCSV = () => {
-    if (!result) return;
-    const blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = result.filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 100);
-  };
+                        const outputRows = processedRows.map(obj => 
+                            outputHeaders.map(h => obj[h] || '')
+                        );
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="bg-white rounded-lg shadow-xl p-8">
-          <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold text-gray-800 mb-2">MLS Contact Data Cleaner</h1>
-            <p className="text-gray-600">Upload, clean, and download your MLS contact lists</p>
-          </div>
+                        setProcessedData({
+                            headers: outputHeaders,
+                            rows: outputRows,
+                            rowCount: outputRows.length,
+                            originalCount: rows.length
+                        });
 
-          {/* Type Selection */}
-          <div className="mb-6">
-            <label className="block text-sm font-medium text-gray-700 mb-3">Select List Type</label>
-            <div className="grid grid-cols-3 gap-4">
-              {Object.entries(configs).map(([key, config]) => (
-                <button
-                  key={key}
-                  onClick={() => setSelectedType(key)}
-                  className={`p-4 rounded-lg border-2 transition-all ${
-                    selectedType === key
-                      ? 'border-blue-500 bg-blue-50 text-blue-700'
-                      : 'border-gray-200 hover:border-gray-300 text-gray-700'
-                  }`}
-                >
-                  <FileText className="w-6 h-6 mx-auto mb-2" />
-                  <div className="font-semibold">{config.name}</div>
-                </button>
-              ))}
-            </div>
-          </div>
+                        if (autoDateRange) {
+                            finalizeExport(autoDateRange, outputHeaders, outputRows, rows.length);
+                        } else {
+                            setShowDateInput(true);
+                            setProcessing(false);
+                        }
 
-          {/* State Selection */}
-          <div className="mb-6">
-            <label className="block text-sm font-medium text-gray-700 mb-3">Select Target State</label>
-            <div className="grid grid-cols-2 gap-4">
-              <button
-                onClick={() => setSelectedState('california')}
-                className={`p-4 rounded-lg border-2 transition-all ${
-                  selectedState === 'california'
-                    ? 'border-blue-500 bg-blue-50 text-blue-700'
-                    : 'border-gray-200 hover:border-gray-300 text-gray-700'
-                }`}
-              >
-                <div className="font-semibold text-lg">California</div>
-                <div className="text-xs text-gray-500 mt-1">CA only</div>
-              </button>
-              <button
-                onClick={() => setSelectedState('arizona')}
-                className={`p-4 rounded-lg border-2 transition-all ${
-                  selectedState === 'arizona'
-                    ? 'border-blue-500 bg-blue-50 text-blue-700'
-                    : 'border-gray-200 hover:border-gray-300 text-gray-700'
-                }`}
-              >
-                <div className="font-semibold text-lg">Arizona</div>
-                <div className="text-xs text-gray-500 mt-1">AZ only</div>
-              </button>
-            </div>
-          </div>
+                    } catch (err) {
+                        setError(`Error: ${err.message}`);
+                        setProcessing(false);
+                    }
+                };
+                
+                reader.readAsText(file);
+            };
 
-          {/* File Upload */}
-          <div className="mb-6">
-            <label className="block text-sm font-medium text-gray-700 mb-3">Upload CSV File</label>
-            <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-blue-400 transition-colors">
-              <Upload className="w-12 h-12 mx-auto mb-4 text-gray-400" />
-              <input
-                type="file"
-                accept=".csv"
-                onChange={handleFileChange}
-                className="hidden"
-                id="file-upload"
-              />
-              <label
-                htmlFor="file-upload"
-                className="cursor-pointer inline-block bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
-              >
-                Choose File
-              </label>
-              {file && (
-                <p className="mt-3 text-sm text-gray-600">Selected: {file.name}</p>
-              )}
-            </div>
-          </div>
+            const finalizeExport = (dateRangeStr, headers, rows, originalCount) => {
+                const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+                const statePrefix = selectedState === 'california' ? 'ca' : 'az';
+                const outputName = dateRangeStr 
+                    ? `${statePrefix}_${selectedType}_${dateRangeStr}_cleaned_${today}.csv`
+                    : `${statePrefix}_${selectedType}_cleaned_${today}.csv`;
 
-          {/* Process Button */}
-          <button
-            onClick={processCSV}
-            disabled={!file || processing}
-            className={`w-full py-3 rounded-lg font-semibold transition-colors ${
-              !file || processing
-                ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                : 'bg-green-500 text-white hover:bg-green-600'
-            }`}
-          >
-            {processing ? 'Processing...' : 'Clean Data'}
-          </button>
+                setResult({
+                    csv: toCSV(headers, rows),
+                    filename: outputName,
+                    rowCount: rows.length,
+                    originalCount: originalCount
+                });
+                setShowDateInput(false);
+                setDateRange('');
+                setProcessing(false);
+            };
 
-          {/* Date Range Input Modal */}
-          {showDateInput && (
-            <div className="mt-6 p-6 bg-blue-50 border border-blue-200 rounded-lg">
-              <h3 className="font-semibold text-blue-900 mb-3">Select Week Range</h3>
-              <p className="text-sm text-blue-700 mb-4">
-                Choose the Saturday-Friday week for this list
-              </p>
-              <div className="flex gap-3">
-                <select
-                  value={dateRange}
-                  onChange={(e) => setDateRange(e.target.value)}
-                  className="flex-1 px-4 py-2 border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-                >
-                  <option value="">Select a week range...</option>
-                  {weekRanges.map((range) => (
-                    <option key={range.value} value={range.value}>
-                      {range.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={handleDateSubmit}
-                  className="px-6 py-2 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition-colors"
-                >
-                  Confirm
-                </button>
-              </div>
-            </div>
-          )}
+            const handleDateSubmit = () => {
+                if (!processedData || !dateRange) {
+                    setError('Please select a date range');
+                    return;
+                }
+                finalizeExport(dateRange, processedData.headers, processedData.rows, processedData.originalCount);
+            };
 
-          {/* Error Message */}
-          {error && (
-            <div className="mt-6 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start">
-              <AlertCircle className="w-5 h-5 text-red-500 mt-0.5 mr-3 flex-shrink-0" />
-              <div className="text-red-700">{error}</div>
-            </div>
-          )}
+            const handleFileChange = (e) => {
+                const selectedFile = e.target.files[0];
+                if (selectedFile && selectedFile.name.endsWith('.csv')) {
+                    setFile(selectedFile);
+                    setResult(null);
+                    setError(null);
+                } else {
+                    setError('Please select a valid CSV file');
+                }
+            };
 
-          {/* Success Result */}
-          {result && (
-            <div className="mt-6 p-6 bg-green-50 border border-green-200 rounded-lg">
-              <div className="flex items-start mb-4">
-                <CheckCircle className="w-5 h-5 text-green-500 mt-0.5 mr-3 flex-shrink-0" />
-                <div>
-                  <p className="text-green-800 font-semibold">Data cleaned successfully!</p>
-                  <p className="text-green-700 text-sm mt-1">
-                    {result.rowCount} valid contacts out of {result.originalCount} rows
-                  </p>
+            const downloadCSV = () => {
+                if (!result) return;
+                const blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = result.filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 100);
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-8">
+                    <div className="max-w-4xl mx-auto">
+                        <div className="bg-white rounded-lg shadow-xl p-8">
+                            <div className="text-center mb-8">
+                                <h1 className="text-3xl font-bold text-gray-800 mb-2">MLS Contact Data Cleaner</h1>
+                                <p className="text-gray-600">Upload, clean, and download your contact lists</p>
+                            </div>
+
+                            <div className="mb-6">
+                                <label className="block text-sm font-medium text-gray-700 mb-3">Select List Type</label>
+                                <div className="grid grid-cols-3 gap-4">
+                                    {Object.entries(configs).map(([key, config]) => (
+                                        <button
+                                            key={key}
+                                            onClick={() => setSelectedType(key)}
+                                            className={`p-4 rounded-lg border-2 transition-all ${
+                                                selectedType === key
+                                                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                                                    : 'border-gray-200 hover:border-gray-300 text-gray-700'
+                                            }`}
+                                        >
+                                            <FileText className="w-6 h-6 mx-auto mb-2" />
+                                            <div className="font-semibold">{config.name}</div>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="mb-6">
+                                <label className="block text-sm font-medium text-gray-700 mb-3">Select Target State</label>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <button
+                                        onClick={() => setSelectedState('california')}
+                                        className={`p-4 rounded-lg border-2 transition-all ${
+                                            selectedState === 'california'
+                                                ? 'border-blue-500 bg-blue-50 text-blue-700'
+                                                : 'border-gray-200 hover:border-gray-300 text-gray-700'
+                                        }`}
+                                    >
+                                        <div className="font-semibold text-lg">California</div>
+                                        <div className="text-xs text-gray-500 mt-1">CA only</div>
+                                    </button>
+                                    <button
+                                        onClick={() => setSelectedState('arizona')}
+                                        className={`p-4 rounded-lg border-2 transition-all ${
+                                            selectedState === 'arizona'
+                                                ? 'border-blue-500 bg-blue-50 text-blue-700'
+                                                : 'border-gray-200 hover:border-gray-300 text-gray-700'
+                                        }`}
+                                    >
+                                        <div className="font-semibold text-lg">Arizona</div>
+                                        <div className="text-xs text-gray-500 mt-1">AZ only</div>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="mb-6">
+                                <label className="block text-sm font-medium text-gray-700 mb-3">Upload CSV File</label>
+                                <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-blue-400 transition-colors">
+                                    <Upload className="w-12 h-12 mx-auto mb-4 text-gray-400" />
+                                    <input
+                                        type="file"
+                                        accept=".csv"
+                                        onChange={handleFileChange}
+                                        className="hidden"
+                                        id="file-upload"
+                                    />
+                                    <label
+                                        htmlFor="file-upload"
+                                        className="cursor-pointer inline-block bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
+                                    >
+                                        Choose File
+                                    </label>
+                                    {file && <p className="mt-3 text-sm text-gray-600">Selected: {file.name}</p>}
+                                </div>
+                            </div>
+
+                            <button
+                                onClick={processCSV}
+                                disabled={!file || processing}
+                                className={`w-full py-3 rounded-lg font-semibold transition-colors ${
+                                    !file || processing
+                                        ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                        : 'bg-green-500 text-white hover:bg-green-600'
+                                }`}
+                            >
+                                {processing ? 'Processing...' : 'Clean Data'}
+                            </button>
+
+                            {showDateInput && (
+                                <div className="mt-6 p-6 bg-blue-50 border border-blue-200 rounded-lg">
+                                    <h3 className="font-semibold text-blue-900 mb-3">Select Week Range</h3>
+                                    <p className="text-sm text-blue-700 mb-4">Choose the Saturday-Friday week</p>
+                                    <div className="flex gap-3">
+                                        <select
+                                            value={dateRange}
+                                            onChange={(e) => setDateRange(e.target.value)}
+                                            className="flex-1 px-4 py-2 border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                                        >
+                                            <option value="">Select a week range...</option>
+                                            {weekRanges.map((range) => (
+                                                <option key={range.value} value={range.value}>{range.label}</option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            onClick={handleDateSubmit}
+                                            className="px-6 py-2 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition-colors"
+                                        >
+                                            Confirm
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {error && (
+                                <div className="mt-6 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start">
+                                    <AlertCircle className="w-5 h-5 text-red-500 mt-0.5 mr-3 flex-shrink-0" />
+                                    <div className="text-red-700">{error}</div>
+                                </div>
+                            )}
+
+                            {result && (
+                                <div className="mt-6 p-6 bg-green-50 border border-green-200 rounded-lg">
+                                    <div className="flex items-start mb-4">
+                                        <CheckCircle className="w-5 h-5 text-green-500 mt-0.5 mr-3 flex-shrink-0" />
+                                        <div>
+                                            <p className="text-green-800 font-semibold">Data cleaned successfully!</p>
+                                            <p className="text-green-700 text-sm mt-1">
+                                                {result.rowCount} valid contacts out of {result.originalCount} rows
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={downloadCSV}
+                                        className="w-full bg-blue-500 text-white py-3 rounded-lg font-semibold hover:bg-blue-600 transition-colors flex items-center justify-center"
+                                    >
+                                        <Download className="w-5 h-5 mr-2" />
+                                        Download Cleaned CSV
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
                 </div>
-              </div>
-              <button
-                onClick={downloadCSV}
-                className="w-full bg-blue-500 text-white py-3 rounded-lg font-semibold hover:bg-blue-600 transition-colors flex items-center justify-center"
-              >
-                <Download className="w-5 h-5 mr-2" />
-                Download Cleaned CSV
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
+            );
+        };
 
-export default CSVCleanerApp;
+        // Render
+        ReactDOM.createRoot(document.getElementById('root')).render(<CSVCleanerApp />);
+    </script>
+</body>
+</html>
